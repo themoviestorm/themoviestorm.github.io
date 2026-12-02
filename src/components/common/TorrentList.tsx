@@ -235,14 +235,17 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
               {/* Codec, Audio & Subtitles */}
               <div className="torrent-info-col">
                 <div className="torrent-codec-line">
-                  <span className="codec-pill">{t.codec || 'H.264'}</span>
-                  <span>•</span>
-                  <span>{t.sourceType || 'BluRay'}</span>
-                  {t.audioChannels && (
-                    <>
-                      <span>•</span>
-                      <span>{t.audioChannels}</span>
-                    </>
+                  {[t.codec, t.sourceType, t.audioChannels].filter(Boolean).length > 0 ? (
+                    [t.codec, t.sourceType, t.audioChannels]
+                      .filter(Boolean)
+                      .map((item, idx) => (
+                        <React.Fragment key={idx}>
+                          {idx > 0 && <span>•</span>}
+                          <span className={idx === 0 ? 'codec-pill' : undefined}>{item}</span>
+                        </React.Fragment>
+                      ))
+                  ) : (
+                    <span className="codec-pill">Direct Torrent</span>
                   )}
                 </div>
 
@@ -277,12 +280,20 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
 
               {/* Seeds & Leeches */}
               <div className="torrent-peers-col">
-                <span className="seeders-val" title={`${t.seeders || 1420} active seeders`}>
-                  ▲ {t.seeders || 1420}
-                </span>
-                <span className="leechers-val" title={`${t.leechers || 85} active leechers`}>
-                  ▼ {t.leechers || 85}
-                </span>
+                {t.seeders != null || t.leechers != null ? (
+                  <>
+                    <span className="seeders-val" title={`${t.seeders ?? 0} active seeders`}>
+                      ▲ {t.seeders ?? 0}
+                    </span>
+                    <span className="leechers-val" title={`${t.leechers ?? 0} active leechers`}>
+                      ▼ {t.leechers ?? 0}
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)' }} title="Live peer stats not tracked in catalog">
+                    P2P Ready
+                  </span>
+                )}
               </div>
 
               {/* Action Buttons */}
