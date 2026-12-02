@@ -24,7 +24,7 @@ export const HomePage: React.FC = () => {
       try {
         const [plRes, searchRes] = await Promise.all([
           getPlaylists(),
-          searchContent({ sort: 'rating', limit: 8 })
+          searchContent({ sort: 'rating', limit: 12 })
         ]);
 
         setPlaylists(plRes);

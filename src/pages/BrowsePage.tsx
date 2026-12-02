@@ -11,7 +11,7 @@ export const BrowsePage: React.FC = () => {
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [isLoading, setIsLoading] = useState(false);
   const [page, setPage] = useState(0);
-  const PAGE_SIZE = 12;
+  const PAGE_SIZE = 48;
 
   const query = searchParams.get('q') || '';
   const typeFilter = searchParams.get('type') || '';
@@ -165,15 +165,23 @@ export const BrowsePage: React.FC = () => {
           {/* Pagination */}
           <div className="browse-pagination-bar">
             <button
-              onClick={() => setPage(p => Math.max(0, p - 1))}
+              onClick={() => {
+                setPage(p => Math.max(0, p - 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               disabled={page === 0}
               className="btn-pagination"
             >
               ← Previous Page
             </button>
-            <span className="pagination-indicator">Page {page + 1}</span>
+            <span className="pagination-indicator">
+              Page {page + 1} • Showing {contentList.length} {contentList.length === 1 ? 'title' : 'titles'}
+            </span>
             <button
-              onClick={() => setPage(p => p + 1)}
+              onClick={() => {
+                setPage(p => p + 1);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               disabled={contentList.length < PAGE_SIZE}
               className="btn-pagination"
             >
