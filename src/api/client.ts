@@ -5,15 +5,27 @@ import {
   Torrent, Episode
 } from './types';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ||
-  'https://movie-storm-function-eedbach7daeqd2h4.centralus-01.azurewebsites.net/api';
+const AZURE_API_BASE = 'https://movie-storm-function-eedbach7daeqd2h4.centralus-01.azurewebsites.net/api';
+
+function resolveApiBase(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL;
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    return '/api';
+  }
+  return AZURE_API_BASE;
+}
+
+const API_BASE = resolveApiBase();
+const REQUEST_TIMEOUT_MS = 100_000;
 
 /**
- * Robust fetch wrapper handling Azure cold-starts, timeouts, and JSON envelopes.
+ * Robust fetch wrapper handling Azure cold-starts, timeouts, GET retries, and JSON envelopes.
  */
 async function request<T>(endpoint: string, options: RequestInit = {}, token?: string | null): Promise<T> {
   const url = `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   const headers = new Headers(options.headers || {});
+  const method = (options.method || 'GET').toUpperCase();
 
   headers.set('Accept', 'application/json');
   if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
@@ -23,32 +35,49 @@ async function request<T>(endpoint: string, options: RequestInit = {}, token?: s
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  // 45s timeout to handle serverless cold-starts
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 45000);
+  const maxAttempts = method === 'GET' ? 2 : 1;
+  let lastError: unknown;
 
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers,
-      signal: controller.signal
-    });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-    clearTimeout(timeoutId);
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers,
+        signal: controller.signal
+      });
 
-    const json: ApiResponse<T> = await res.json();
-    if (!res.ok || json.success === false) {
-      throw new Error(json.error || `HTTP ${res.status}: ${res.statusText}`);
+      clearTimeout(timeoutId);
+
+      const json: ApiResponse<T> = await res.json();
+      if (!res.ok || json.success === false) {
+        const err = new Error(json.error || `HTTP ${res.status}: ${res.statusText}`);
+        if (res.status >= 500 && attempt < maxAttempts) {
+          lastError = err;
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          continue;
+        }
+        throw err;
+      }
+
+      return json.data as T;
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      lastError = isAbort
+        ? new Error('Server cold-start timeout. Please try again in a few moments.')
+        : err;
+      if (attempt < maxAttempts && (isAbort || err instanceof TypeError)) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+      throw lastError;
     }
-
-    return json.data as T;
-  } catch (err: unknown) {
-    clearTimeout(timeoutId);
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Server cold-start timeout. Please try again in a few moments.');
-    }
-    throw err;
   }
+
+  throw lastError instanceof Error ? lastError : new Error('Request failed');
 }
 
 // ============================================================================

@@ -1,3 +1,5 @@
+import type { Torrent } from './types';
+
 const BLOB_STORAGE_BASE = 'https://sharedstoragepool.blob.core.windows.net/movie-storm';
 
 /**
@@ -21,15 +23,39 @@ export function resolveImageUrl(urlOrPath?: string | null, type: 'poster' | 'bac
 }
 
 /**
- * Resolves a .torrent download URL.
+ * Resolves a release download URL (.torrent path, Azure Blob file path, or external HTTPS link).
  */
-export function resolveTorrentBlobUrl(urlOrPath?: string | null): string {
+export function resolveReleaseUrl(urlOrPath?: string | null): string {
   if (!urlOrPath) return '#';
-  if (urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')) {
-    return urlOrPath;
+  const trimmed = urlOrPath.trim();
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
   }
-  const cleanPath = urlOrPath.startsWith('/') ? urlOrPath.slice(1) : urlOrPath;
+  const cleanPath = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
   return `${BLOB_STORAGE_BASE}/${cleanPath}`;
+}
+
+export const resolveTorrentBlobUrl = resolveReleaseUrl;
+
+export function isFileRelease(release: Pick<Torrent, 'sourceKind'>): boolean {
+  return (release.sourceKind || 'TORRENT').toUpperCase() === 'FILE';
+}
+
+export function isExternalRelease(release: Pick<Torrent, 'storageType'>): boolean {
+  return (release.storageType || 'AZURE_BLOB').toUpperCase() === 'EXTERNAL';
+}
+
+export function getReleaseExtensionLabel(release: Pick<Torrent, 'fileName' | 'torrentBlobUrl' | 'sourceKind'>): string {
+  if (!isFileRelease(release)) return 'TORRENT';
+  const candidate = (release.fileName || release.torrentBlobUrl || '').split('?')[0].split('#')[0];
+  const lastDot = candidate.lastIndexOf('.');
+  if (lastDot >= 0 && lastDot < candidate.length - 1) {
+    const ext = candidate.slice(lastDot + 1).trim().toUpperCase();
+    if (ext.length > 0 && ext.length <= 6 && /^[A-Z0-9]+$/.test(ext)) {
+      return ext;
+    }
+  }
+  return 'FILE';
 }
 
 /**

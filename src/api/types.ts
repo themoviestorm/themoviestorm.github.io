@@ -1,6 +1,8 @@
 export type ContentType = 'movie' | 'series' | 'anime' | 'drama' | string;
 export type ContentStatus = 'DRAFT' | 'PUBLISHED' | 'DEPRECATED';
 export type TrailerType = 'BLOB' | 'YOUTUBE' | 'STREAM';
+export type SourceKind = 'TORRENT' | 'FILE';
+export type StorageType = 'AZURE_BLOB' | 'EXTERNAL';
 
 export interface Content {
   id: string;
@@ -66,6 +68,9 @@ export interface Torrent {
   audioChannels?: string;
   audioLanguages?: string[] | string;
   subtitleLanguages?: string[] | string;
+  sourceKind?: SourceKind;
+  storageType?: StorageType;
+  fileName?: string | null;
   catalogVersion?: number;
 }
 

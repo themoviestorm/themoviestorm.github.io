@@ -2,14 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   Star, Play, Heart, Download, MessageSquare,
-  Share2, Check
+  Share2, Check, ExternalLink
 } from 'lucide-react';
 import { ContentDetailResponse, Comment } from '../api/types';
 import {
   getContentDetail, getComments, postComment,
   flagComment, addFavorite, removeFavorite
 } from '../api/client';
-import { resolveImageUrl, formatRuntime } from '../api/assets';
+import {
+  resolveImageUrl, formatRuntime, formatBytes,
+  resolveReleaseUrl, isFileRelease, isExternalRelease, getReleaseExtensionLabel
+} from '../api/assets';
 import { TorrentList } from '../components/common/TorrentList';
 import { TrailerModal } from '../components/trailer/TrailerModal';
 import { useAuth } from '../context/AuthContext';
@@ -124,8 +127,11 @@ export const ContentDetailPage: React.FC = () => {
     );
   }
 
-  const { content, episodes, torrents } = detail;
-  const isSeries = content.type === 'series';
+  const { content, episodes, torrents, episodeTorrents } = detail;
+  const isSeries = episodes.length > 0 || ['series', 'anime', 'drama'].includes(content.type.toLowerCase());
+  const episodeReleaseCount = Object.values(episodeTorrents || {}).reduce((sum, list) => sum + list.length, 0);
+  const totalReleases = torrents.length + episodeReleaseCount;
+  const hasAnyFileReleases = torrents.some(isFileRelease) || Object.values(episodeTorrents || {}).some(list => list.some(isFileRelease));
 
   // Group episodes by season
   const seasonsMap = episodes.reduce<Record<number, typeof episodes>>((acc, ep) => {
@@ -216,8 +222,8 @@ export const ContentDetailPage: React.FC = () => {
 
             {/* Action Buttons */}
             <div className="detail-action-bar">
-              <a href="#torrents" className="btn-primary">
-                <Download size={18} /> View Torrents ({torrents.length})
+              <a href={torrents.length === 0 && isSeries && episodes.length > 0 ? '#episodes' : '#torrents'} className="btn-primary">
+                <Download size={18} /> {hasAnyFileReleases || episodeReleaseCount > 0 ? 'View Downloads' : 'View Torrents'} ({totalReleases})
               </a>
 
               {content.trailerUrl && (
@@ -245,9 +251,9 @@ export const ContentDetailPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Series Episode Selector (if Series) */}
+        {/* Series Episode Selector (if Series/Anime/Drama) */}
         {isSeries && seasonsList.length > 0 && (
-          <section className="episodes-section">
+          <section id="episodes" className="episodes-section">
             <h2 className="section-title">Episodes</h2>
             <div className="season-tabs-row">
               {seasonsList.map(s => (
@@ -262,16 +268,44 @@ export const ContentDetailPage: React.FC = () => {
             </div>
 
             <div className="episodes-grid">
-              {(seasonsMap[selectedSeason] || []).map(ep => (
-                <div key={ep.id} className="episode-card">
-                  <div className="episode-num">EP {ep.episodeNumber}</div>
-                  <div className="episode-info">
-                    <div className="episode-title">{ep.title}</div>
-                    {ep.airDate && <div className="episode-date">Aired: {ep.airDate}</div>}
-                    {ep.description && <p className="episode-desc">{ep.description}</p>}
+              {(seasonsMap[selectedSeason] || []).map(ep => {
+                const epReleases = episodeTorrents?.[ep.id] || [];
+                return (
+                  <div key={ep.id} className="episode-card">
+                    <div className="episode-num">EP {ep.episodeNumber}</div>
+                    <div className="episode-info">
+                      <div className="episode-title">{ep.title}</div>
+                      {ep.airDate && <div className="episode-date">Aired: {ep.airDate}</div>}
+                      {ep.description && <p className="episode-desc">{ep.description}</p>}
+                      {epReleases.length > 0 && (
+                        <div className="episode-downloads-row">
+                          {epReleases.map(rel => {
+                            const isFile = isFileRelease(rel);
+                            const isExt = isExternalRelease(rel);
+                            const url = resolveReleaseUrl(rel.torrentBlobUrl);
+                            const extLabel = getReleaseExtensionLabel(rel);
+                            const sizeText = rel.fileSizeBytes > 0 ? ` · ${formatBytes(rel.fileSizeBytes)}` : '';
+                            return (
+                              <a
+                                key={rel.id}
+                                href={url}
+                                target={isExt ? '_blank' : undefined}
+                                rel={isExt ? 'noopener noreferrer' : undefined}
+                                download={!isExt ? (rel.fileName || true) : undefined}
+                                className={`episode-release-btn ${isFile ? 'is-file' : 'is-torrent'}`}
+                                title={rel.fileName || `${rel.quality} ${extLabel}`}
+                              >
+                                {isExt ? <ExternalLink size={12} /> : <Download size={12} />}
+                                <span>{rel.quality} {isFile ? extLabel : '.torrent'}{sizeText}</span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

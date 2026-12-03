@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Download, Copy, Check, ShieldCheck, HardDrive, Volume2, Subtitles } from 'lucide-react';
+import { Download, Copy, Check, ShieldCheck, HardDrive, Volume2, Subtitles, FileVideo, Cloud, ExternalLink } from 'lucide-react';
 import { Torrent } from '../../api/types';
-import { formatBytes, resolveTorrentBlobUrl } from '../../api/assets';
+import { formatBytes, resolveReleaseUrl, isFileRelease, isExternalRelease, getReleaseExtensionLabel } from '../../api/assets';
 
 interface TorrentListProps {
   torrents: Torrent[];
@@ -83,14 +83,30 @@ function parseLanguages(raw: unknown): string[] {
 
 export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [deliveryFilter, setDeliveryFilter] = useState<'ALL' | 'FILE' | 'TORRENT'>('ALL');
 
-  // Group and sort available resolutions dynamically from this title's torrents
+  const fileCount = useMemo(() => (torrents || []).filter(isFileRelease).length, [torrents]);
+  const torrentCount = useMemo(() => (torrents || []).filter(t => !isFileRelease(t)).length, [torrents]);
+  const hasBothDeliveryModes = fileCount > 0 && torrentCount > 0;
+
+  useEffect(() => {
+    setDeliveryFilter('ALL');
+  }, [torrents]);
+
+  const modeFiltered = useMemo(() => {
+    if (!torrents) return [];
+    if (deliveryFilter === 'FILE') return torrents.filter(isFileRelease);
+    if (deliveryFilter === 'TORRENT') return torrents.filter(t => !isFileRelease(t));
+    return torrents;
+  }, [torrents, deliveryFilter]);
+
+  // Group and sort available resolutions dynamically from the active delivery filter
   const resolutionTabs = useMemo(() => {
-    if (!torrents || torrents.length === 0) return [];
+    if (modeFiltered.length === 0) return [];
 
     const map = new Map<string, { key: string; label: string; sub: string; order: number; count: number }>();
 
-    for (const t of torrents) {
+    for (const t of modeFiltered) {
       const norm = normalizeQuality(t.quality);
       const meta = getResolutionMetadata(norm);
 
@@ -109,39 +125,38 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
 
     // Sort ascending by resolution rank (e.g. 720p -> 1080p -> 4K)
     return Array.from(map.values()).sort((a, b) => a.order - b.order);
-  }, [torrents]);
+  }, [modeFiltered]);
 
   // Selected tab state: defaults to first available resolution (e.g. 720p or 4K), or 'ALL' if multiple
   const [selectedQuality, setSelectedQuality] = useState<string>('ALL');
 
-  // Sync default selection when torrents load or change
+  // Sync default selection when releases or delivery filter change
   useEffect(() => {
-    if (resolutionTabs.length > 0) {
-      // If only 1 resolution is available, select it directly
-      // If multiple, select the first available resolution (or 'ALL')
-      setSelectedQuality(resolutionTabs[0].key);
-    } else {
+    if (resolutionTabs.length === 0) {
       setSelectedQuality('ALL');
+      return;
     }
+    setSelectedQuality(prev => {
+      if (resolutionTabs.length === 1) return resolutionTabs[0].key;
+      if (prev === 'ALL' || resolutionTabs.some(tab => tab.key === prev)) return prev;
+      return resolutionTabs[0].key;
+    });
   }, [resolutionTabs]);
 
-  // Filter torrents based on selected resolution
+  // Filter releases based on selected resolution
   const filteredTorrents = useMemo(() => {
-    if (!torrents) return [];
-    if (selectedQuality === 'ALL') return torrents;
-    return torrents.filter(t => normalizeQuality(t.quality) === selectedQuality);
-  }, [torrents, selectedQuality]);
+    if (selectedQuality === 'ALL') return modeFiltered;
+    return modeFiltered.filter(t => normalizeQuality(t.quality) === selectedQuality);
+  }, [modeFiltered, selectedQuality]);
 
   const handleMagnetClick = (torrent: Torrent) => {
     const magnet = torrent.magnetLink ||
       `magnet:?xt=urn:btih:${torrent.id.replace(/-/g, '')}&dn=${encodeURIComponent(contentTitle)}.${encodeURIComponent(torrent.quality)}`;
 
-    // 1. Copy to clipboard
     navigator.clipboard.writeText(magnet).catch(() => {});
     setCopiedId(torrent.id);
     setTimeout(() => setCopiedId(null), 2500);
 
-    // 2. Trigger native torrent protocol handler (opens BitTorrent / qBittorrent client)
     try {
       window.location.href = magnet;
     } catch {
@@ -149,35 +164,77 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
     }
   };
 
+  const handleCopyUrl = (id: string, url: string) => {
+    navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2500);
+  };
+
   if (!torrents || torrents.length === 0) {
     return (
       <div className="empty-torrent-box">
         <HardDrive size={32} color="var(--text-muted)" />
-        <p>No active torrents available for this title at the moment.</p>
+        <p>No active downloads available for this title at the moment.</p>
       </div>
     );
   }
+
+  const headerTitle = hasBothDeliveryModes
+    ? 'Available Downloads & Releases'
+    : fileCount > 0
+      ? 'Available Direct File Downloads'
+      : 'Available Torrent Qualities';
+
+  const headerSubtitle = hasBothDeliveryModes
+    ? 'Choose between direct media file downloads (cloud or mirror links) and P2P torrent releases'
+    : fileCount > 0
+      ? 'Direct media file downloads hosted on cloud storage or external mirrors'
+      : 'Direct high-speed P2P links with multiple audio tracks and multi-language subtitles';
 
   return (
     <div className="torrent-table-card">
       {/* Header */}
       <div className="torrent-table-header">
         <div>
-          <h3 className="torrent-header-title">Available Torrent Qualities</h3>
-          <p className="torrent-header-sub">
-            Direct high-speed P2P links with multiple audio tracks and multi-language subtitles
-          </p>
+          <h3 className="torrent-header-title">{headerTitle}</h3>
+          <p className="torrent-header-sub">{headerSubtitle}</p>
         </div>
         <div className="verified-tracker-pill">
-          <ShieldCheck size={14} /> Verified Health
+          <ShieldCheck size={14} /> Verified Releases
         </div>
       </div>
+
+      {/* Delivery Mode Tabs (shown when both direct files and torrents exist) */}
+      {hasBothDeliveryModes && (
+        <div className="release-mode-bar">
+          <button
+            type="button"
+            onClick={() => setDeliveryFilter('ALL')}
+            className={`release-mode-btn ${deliveryFilter === 'ALL' ? 'active' : ''}`}
+          >
+            All Releases <span className="quality-tab-badge">{torrents.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeliveryFilter('FILE')}
+            className={`release-mode-btn ${deliveryFilter === 'FILE' ? 'active' : ''}`}
+          >
+            <FileVideo size={14} /> Direct Files <span className="quality-tab-badge">{fileCount}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeliveryFilter('TORRENT')}
+            className={`release-mode-btn ${deliveryFilter === 'TORRENT' ? 'active' : ''}`}
+          >
+            <HardDrive size={14} /> Torrents <span className="quality-tab-badge">{torrentCount}</span>
+          </button>
+        </div>
+      )}
 
       {/* Horizontal Resolution Quality Tabs */}
       {resolutionTabs.length > 0 && (
         <div className="torrent-tabs-container">
           <div className="torrent-quality-tabs">
-            {/* Resolution Buttons in Horizontal Order */}
             {resolutionTabs.map((tab) => {
               const isActive = selectedQuality === tab.key;
               return (
@@ -194,7 +251,6 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
               );
             })}
 
-            {/* Optional "All" button when multiple resolutions exist */}
             {resolutionTabs.length > 1 && (
               <button
                 type="button"
@@ -202,21 +258,25 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
                 className={`quality-tab-btn ${selectedQuality === 'ALL' ? 'active' : ''}`}
               >
                 <span className="quality-tab-title">All</span>
-                <span className="quality-tab-badge">{torrents.length}</span>
+                <span className="quality-tab-badge">{modeFiltered.length}</span>
               </button>
             )}
           </div>
 
           <div className="torrent-filter-summary">
-            Showing <strong>{filteredTorrents.length}</strong> of <strong>{torrents.length}</strong> links
+            Showing <strong>{filteredTorrents.length}</strong> of <strong>{modeFiltered.length}</strong> releases
           </div>
         </div>
       )}
 
-      {/* Torrents List */}
+      {/* Releases List */}
       <div className="torrent-rows-wrapper">
         {filteredTorrents.map((t) => {
           const isCopied = copiedId === t.id;
+          const isFile = isFileRelease(t);
+          const isExternal = isExternalRelease(t);
+          const extLabel = getReleaseExtensionLabel(t);
+          const releaseUrl = resolveReleaseUrl(t.torrentBlobUrl);
           const norm = normalizeQuality(t.quality);
           const meta = getResolutionMetadata(norm);
           const audioLangs = parseLanguages(t.audioLanguages);
@@ -224,15 +284,17 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
 
           return (
             <div key={t.id} className="torrent-row-item">
-              {/* Quality Badge */}
+              {/* Quality & Delivery Kind Badge */}
               <div className="torrent-badge-col">
                 <span className={`torrent-quality-badge ${meta.badgeClass}`}>
                   {meta.label}
                 </span>
-                {t.sourceType && <span className="torrent-source-tag">{t.sourceType}</span>}
+                <span className={`source-kind-badge ${isFile ? (isExternal ? 'external' : 'file') : 'torrent'}`}>
+                  {isFile ? (isExternal ? `${extLabel} · Link` : `${extLabel} · File`) : 'Torrent'}
+                </span>
               </div>
 
-              {/* Codec, Audio & Subtitles */}
+              {/* Codec, Filename, Audio & Subtitles */}
               <div className="torrent-info-col">
                 <div className="torrent-codec-line">
                   {[t.codec, t.sourceType, t.audioChannels].filter(Boolean).length > 0 ? (
@@ -245,9 +307,15 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
                         </React.Fragment>
                       ))
                   ) : (
-                    <span className="codec-pill">Direct Torrent</span>
+                    <span className="codec-pill">{isFile ? `Direct ${extLabel} Release` : 'Direct Torrent'}</span>
                   )}
                 </div>
+
+                {isFile && t.fileName && (
+                  <div className="release-filename" title={t.fileName}>
+                    {t.fileName}
+                  </div>
+                )}
 
                 {/* Clean Language Chips */}
                 {(audioLangs.length > 0 || subLangs.length > 0) && (
@@ -278,9 +346,14 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
               {/* File Size */}
               <div className="torrent-size-col">{formatBytes(t.fileSizeBytes)}</div>
 
-              {/* Seeds & Leeches */}
+              {/* Hosting / Peers */}
               <div className="torrent-peers-col">
-                {t.seeders != null || t.leechers != null ? (
+                {isFile ? (
+                  <span className="release-hosting-pill" title={isExternal ? 'Hosted on an external mirror' : 'Hosted on Azure Blob Storage'}>
+                    {isExternal ? <ExternalLink size={12} /> : <Cloud size={12} />}
+                    <span>{isExternal ? 'External' : 'Cloud'}</span>
+                  </span>
+                ) : t.seeders != null || t.leechers != null ? (
                   <>
                     <span className="seeders-val" title={`${t.seeders ?? 0} active seeders`}>
                       ▲ {t.seeders ?? 0}
@@ -298,25 +371,53 @@ export const TorrentList: React.FC<TorrentListProps> = ({ torrents, contentTitle
 
               {/* Action Buttons */}
               <div className="torrent-actions-col">
-                <button
-                  type="button"
-                  onClick={() => handleMagnetClick(t)}
-                  className={`btn-action-magnet ${isCopied ? 'copied' : ''}`}
-                  title="Copy Magnet link & launch torrent app"
-                >
-                  {isCopied ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
-                  <span>{isCopied ? 'Copied & Opening!' : 'Magnet'}</span>
-                </button>
+                {isFile ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyUrl(t.id, releaseUrl)}
+                      className={`btn-action-magnet ${isCopied ? 'copied' : ''}`}
+                      title="Copy direct download URL"
+                    >
+                      {isCopied ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+                      <span>{isCopied ? 'Copied!' : 'Copy Link'}</span>
+                    </button>
 
-                <a
-                  href={resolveTorrentBlobUrl(t.torrentBlobUrl)}
-                  download
-                  className="btn-action-download"
-                  title="Download .torrent file"
-                >
-                  <Download size={14} />
-                  <span>.torrent</span>
-                </a>
+                    <a
+                      href={releaseUrl}
+                      target={isExternal ? '_blank' : undefined}
+                      rel={isExternal ? 'noopener noreferrer' : undefined}
+                      download={!isExternal ? (t.fileName || true) : undefined}
+                      className="btn-action-direct"
+                      title={isExternal ? `Open external ${extLabel} download` : `Download ${extLabel} file`}
+                    >
+                      {isExternal ? <ExternalLink size={14} /> : <Download size={14} />}
+                      <span>{extLabel}</span>
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleMagnetClick(t)}
+                      className={`btn-action-magnet ${isCopied ? 'copied' : ''}`}
+                      title="Copy Magnet link & launch torrent app"
+                    >
+                      {isCopied ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+                      <span>{isCopied ? 'Copied & Opening!' : 'Magnet'}</span>
+                    </button>
+
+                    <a
+                      href={releaseUrl}
+                      download
+                      className="btn-action-download"
+                      title="Download .torrent file"
+                    >
+                      <Download size={14} />
+                      <span>.torrent</span>
+                    </a>
+                  </>
+                )}
               </div>
             </div>
           );
